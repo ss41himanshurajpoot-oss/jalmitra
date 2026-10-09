@@ -1,0 +1,253 @@
+from datetime import date
+import html
+import logging
+import plotly.graph_objects as go
+import streamlit as st
+
+import api
+from ui import FOREST, FOREST_DARK, LEAF, SOIL, WATER, INK, MUTED, GOLD, sidebar, page_header, inject_css, footer
+from i18n import choice_label, language, tr
+
+logger = logging.getLogger(__name__)
+
+st.set_page_config(page_title="JalMitra | Farm Planner", page_icon="🌾", layout="wide")
+inject_css()
+sidebar(tr("page_farmer"))
+page_header(tr("farmer_title"), tr("farmer_subtitle"))
+
+# Local defaults are clearly labelled as editable planning inputs, not field measurements.
+with st.container(border=True):
+    st.markdown(f"### {tr('inputs_field')}")
+    a, b, c = st.columns(3)
+    with a:
+        crops = ["Wheat", "Rice", "Maize", "Mustard", "Gram", "Cotton", "Sugarcane", "Vegetables"]
+        crop = st.selectbox(tr("crop"), crops, format_func=lambda value: choice_label("crop", value), key="farm_crop")
+        soil_labels = {"Loam": "loam", "Clay": "clay", "Sandy": "sandy", "Black soil": "black"}
+        soil_label = st.selectbox(tr("soil"), list(soil_labels), format_func=lambda value: choice_label("soil", value), key="farm_soil")
+        soil = soil_labels[soil_label]
+        sowing_date = st.date_input(tr("sowing"), value=date.today(), key="farm_sowing_date")
+        area = st.number_input(tr("area"), min_value=0.1, max_value=500.0, value=3.0, step=0.5, key="farm_area")
+    with b:
+        growth_stages = ["Sowing / establishment", "Vegetative", "Flowering", "Grain / fruit development", "Maturity"]
+        growth_stage = st.selectbox(tr("growth"), growth_stages, format_func=lambda value: choice_label("stage", value), key="farm_growth_stage")
+        soil_moisture = st.slider(tr("moisture"), 0, 100, 42, 1, help=tr("tooltip_soil"), key="farm_moisture")
+        rain_mm = st.number_input(tr("rain"), min_value=0.0, max_value=200.0, value=4.0, step=1.0, key="farm_rain")
+    with c:
+        latitude = st.number_input(tr("latitude"), min_value=-90.0, max_value=90.0, value=23.25, step=0.01, format="%.4f", key="farm_latitude")
+        longitude = st.number_input(tr("longitude"), min_value=-180.0, max_value=180.0, value=77.41, step=0.01, format="%.4f", key="farm_longitude")
+        method_labels = {"Flood / furrow": "flood", "Drip": "drip", "Sprinkler": "sprinkler"}
+        irrigation_method = st.selectbox(tr("method"), list(method_labels), format_func=lambda value: choice_label("method", value), key="farm_method")
+        method = method_labels[irrigation_method]
+
+    st.markdown(f"### {tr('pump_inputs')}")
+    a, b, c = st.columns(3)
+    with a:
+        pump_power = st.number_input(tr("pump_power"), min_value=0.1, max_value=500.0, value=7.5, step=0.5, key="farm_pump_power")
+        efficiency = st.slider(tr("efficiency"), 10, 95, 65, key="farm_efficiency")
+    with b:
+        flow_lps = st.number_input(tr("flow"), min_value=0.1, max_value=2000.0, value=8.0, step=0.5, key="farm_flow")
+        energy_sources = ["Grid electricity", "Solar", "Diesel"]
+        energy_source = st.selectbox(tr("energy_source"), energy_sources, format_func=lambda value: choice_label("energy", value), key="farm_energy_source")
+    with c:
+        supply_start = st.time_input(tr("supply_start"), value=__import__("datetime").time(6, 0), key="farm_supply_start")
+        supply_end = st.time_input(tr("supply_end"), value=__import__("datetime").time(18, 0), key="farm_supply_end")
+        feeder_cap = st.number_input(tr("feeder_cap"), min_value=1.0, max_value=100000.0, value=100.0, step=5.0, key="farm_feeder_cap")
+
+    submitted = st.button(tr("calculate"), type="primary", use_container_width=True)
+
+# Crop-responsive 3D illustration: geometry changes with crop choice.
+def farm_scene(crop_name, field_area, moisture, pump_kw, rain):
+    fig = go.Figure()
+    # Rectangular field grid and furrows
+    for y in [0, 2, 4, 6, 8, 10]:
+        fig.add_trace(go.Scatter3d(x=[0, 12], y=[y, y], z=[0, 0], mode="lines",
+            line=dict(color="#8B704D", width=2), showlegend=False, hoverinfo="skip"))
+    for x in [0, 3, 6, 9, 12]:
+        fig.add_trace(go.Scatter3d(x=[x, x], y=[0, 10], z=[0, 0], mode="lines",
+            line=dict(color="#B19A76", width=1), showlegend=False, hoverinfo="skip"))
+    # Plant type is reflected in height, leaf spread and marker.
+    plant_cfg = {
+        "Wheat": (1.25, .24, "#B79A43", choice_label("crop", "Wheat")),
+        "Rice": (.85, .36, "#4D8A4E", choice_label("crop", "Rice")),
+        "Maize": (1.9, .42, "#4F7F37", choice_label("crop", "Maize")),
+        "Mustard": (1.1, .34, "#D5B642", choice_label("crop", "Mustard")),
+        "Gram": (.65, .42, "#64884A", choice_label("crop", "Gram")),
+        "Cotton": (1.3, .42, "#6D8C4B", choice_label("crop", "Cotton")),
+        "Sugarcane": (2.0, .28, "#3D7140", choice_label("crop", "Sugarcane")),
+        "Vegetables": (.75, .50, "#4C9148", choice_label("crop", "Vegetables")),
+    }
+    height, spread, plant_color, label = plant_cfg[crop_name]
+    xs, ys, zs, sizes = [], [], [], []
+    for row in range(5):
+        for col in range(8):
+            x, y = 0.8 + col * 1.48, 0.7 + row * 2.15
+            xs.append(x); ys.append(y); zs.append(height)
+            sizes.append(5 + spread * 8)
+            # plant stem
+            fig.add_trace(go.Scatter3d(x=[x,x], y=[y,y], z=[0,height], mode="lines",
+                line=dict(color=plant_color, width=3), showlegend=False, hoverinfo="skip"))
+            # leaf / canopy dots
+            fig.add_trace(go.Scatter3d(x=[x-spread,x,x+spread], y=[y,y+.12,y], z=[height*.72,height,height*.72],
+                mode="lines+markers", marker=dict(size=2, color=plant_color),
+                line=dict(color=plant_color, width=4), showlegend=False, hoverinfo="skip"))
+    fig.add_trace(go.Scatter3d(x=xs, y=ys, z=zs, mode="markers",
+        marker=dict(size=2, color=plant_color), name=label,
+        hovertemplate=f"{choice_label('crop', crop_name)}<extra></extra>"))
+    # Water channel and pipe to pump
+    fig.add_trace(go.Scatter3d(x=[0,12], y=[5.25,5.25], z=[.06,.06], mode="lines",
+        line=dict(color=WATER, width=7), name=tr("channel"), hovertemplate=f"{tr('channel')}<extra></extra>"))
+    fig.add_trace(go.Scatter3d(x=[-1.0,-1.0], y=[5.25,5.25], z=[0,1.0], mode="lines",
+        line=dict(color="#343A32", width=9), name=tr("pump")))
+    fig.add_trace(go.Scatter3d(x=[-1], y=[5.25], z=[1.0], mode="markers+text",
+        marker=dict(size=8, color="#343A32", symbol="square"), text=["PUMP"], textposition="top center",
+        name=f"{pump_kw:g} kW {tr('pump')}", hovertemplate=f"{tr('pump')}: {pump_kw:g} kW<extra></extra>"))
+    # Moisture cue at field edge
+    water_color = WATER if moisture >= 35 else GOLD
+    fig.add_trace(go.Scatter3d(x=[12.3,12.3], y=[1,9], z=[.05,.05], mode="lines",
+        line=dict(color=water_color, width=8), name=f"{tr('soil_moisture_legend')} {moisture}%"))
+    fig.update_layout(
+        height=510, margin=dict(l=0,r=0,t=8,b=0), paper_bgcolor="rgba(0,0,0,0)",
+        scene=dict(
+            bgcolor="#F5F4EC", aspectmode="manual", aspectratio=dict(x=1.35,y=1,z=.45),
+            xaxis=dict(visible=False, range=[-2,13]), yaxis=dict(visible=False, range=[-1,11]),
+            zaxis=dict(visible=False, range=[0,2.7]),
+            camera=dict(eye=dict(x=1.55,y=1.55,z=1.05))
+        ),
+        legend=dict(orientation="h", y=-.02, x=0, font=dict(size=10)),
+        showlegend=True,
+    )
+    return fig
+
+st.markdown(f'<div class="jm-section">{tr("field_model")}</div>', unsafe_allow_html=True)
+st.caption(tr("field_caption"))
+left, right = st.columns([1.65, 1])
+with left:
+    st.plotly_chart(farm_scene(crop, area, soil_moisture, pump_power, rain_mm), use_container_width=True, config={"displayModeBar": False})
+with right:
+    st.markdown(f"""
+    <div class="jm-card jm-card-green">
+      <div class="jm-label">{tr('selected_crop')}</div><div class="jm-value">{choice_label('crop', crop)}</div>
+      <hr><div class="jm-label">{tr('field_area')}</div><div class="jm-value">{area:g} {tr('acre_unit')}</div>
+      <hr><div class="jm-label">{tr('soil_moisture')}</div><div class="jm-value">{soil_moisture}%</div>
+      <hr><div class="jm-label">{tr('pump_rating')}</div><div class="jm-value">{pump_power:g} kW</div>
+      <div class="jm-note">{tr('rain_forecast')}: {rain_mm:g} {tr('rain_unit')} · {choice_label('method', irrigation_method)}</div>
+    </div>""", unsafe_allow_html=True)
+    from pathlib import Path
+    photo_path = Path(__file__).resolve().parents[1] / "assests" / "background.jpeg"
+    if photo_path.exists():
+        st.image(str(photo_path), caption=tr("landscape"), use_container_width=True)
+    else:
+        st.image("https://images.unsplash.com/photo-1500382017468-9049fed747ef?auto=format&fit=crop&w=1000&q=80", caption=tr("landscape"), use_container_width=True)
+
+if submitted:
+    # Match backend/models.py exactly. The backend expects motor power in HP
+    # and flow in litres/hour; the UI collects kW and litres/second.
+    farm = {
+        "crop": crop,
+        "sowing_date": sowing_date.isoformat(),
+        "area": float(area),
+        "area_unit": "acre",
+        "soil": soil,
+        "method": method,
+        "latitude": float(latitude),
+        "longitude": float(longitude),
+    }
+    pump = {
+        "power_hp": float(pump_power) / 0.745699872,
+        "flow_lph": float(flow_lps) * 3600.0,
+        "feeder_id": "F1",
+    }
+    supply = {
+        "windows": [{
+            "start_hour": int(supply_start.hour),
+            "end_hour": int(supply_end.hour),
+        }],
+        "max_delay_hours": 48,
+    }
+    try:
+        with st.spinner(tr("sending")):
+            result = api.recommend(farm, pump, supply, language=language())
+        st.session_state["last_recommendation"] = result
+        st.session_state["last_inputs"] = {"farm": farm, "pump": pump, "supply": supply}
+        st.success(tr("recommendation_received"))
+    except api.BackendError as exc:
+        logger.warning("Farm recommendation request failed: %s", exc)
+        st.error(tr("request_error"))
+
+result = st.session_state.get("last_recommendation")
+if isinstance(result, dict):
+    st.markdown(f'<div class="jm-section">{tr("result_heading")}</div>', unsafe_allow_html=True)
+    raw_decision = str(result.get("decision", "")).upper()
+    backend_text = result.get("text")
+    localized = backend_text.get(language(), {}) if isinstance(backend_text, dict) else {}
+    if not isinstance(localized, dict):
+        localized = {}
+    reason = localized.get("reason")
+    message = localized.get("message")
+    plan = localized.get("plan")
+    schedule = result.get("schedule")
+    if raw_decision == "SKIP":
+        title = tr("do_not_irrigate")
+        explanation = reason or message or tr("decision_skip")
+        status_class = "jm-stop"
+    elif raw_decision in ("IRRIGATE", "DELAY"):
+        delay = raw_decision == "DELAY" or (bool(reason) and not schedule)
+        title = tr("delay_irrigation") if delay else tr("irrigate_now")
+        explanation = reason if delay and reason else (message or plan or "")
+        status_class = "jm-go"
+    else:
+        title = tr("invalid_result")
+        explanation = ""
+        status_class = "jm-stop"
+
+    st.markdown(
+        f'<div class="jm-card jm-recommendation {status_class}">'
+        f'<div class="jm-label">{tr("result_heading")}</div>'
+        f'<div class="jm-result-title">{html.escape(title)}</div>'
+        f'<div class="jm-result-copy">{html.escape(str(explanation or ""))}</div></div>',
+        unsafe_allow_html=True,
+    )
+
+    details = []
+    water_litres = result.get("water_litres")
+    if isinstance(water_litres, (int, float)):
+        details.append((tr("water_requirement"), f"{water_litres:,.0f} {tr('litres')}"))
+    if isinstance(schedule, list) and schedule:
+        times = []
+        for slot in schedule:
+            if not isinstance(slot, dict) or not isinstance(slot.get("start_hour"), (int, float)):
+                continue
+            offset = slot.get("day_offset", 0)
+            if not isinstance(offset, (int, float)):
+                offset = 0
+            day = tr("today") if offset == 0 else tr("tomorrow") if offset == 1 else f"{int(offset)} {tr('days')}"
+            times.append(f"{day} {int(slot['start_hour']):02d}:00")
+        timing = plan or ", ".join(times)
+        if timing:
+            details.append((tr("recommended_timing"), timing))
+    elif isinstance(result.get("pump_hours"), (int, float)):
+        details.append((tr("pump_time"), f"{result['pump_hours']:g} {tr('hours')}"))
+    rain_next = result.get("rain_next_2_days_mm")
+    if isinstance(rain_next, (int, float)):
+        details.append((tr("rain_next_days"), f"{rain_next:g} {tr('mm')}"))
+    depletion = result.get("depletion_mm")
+    trigger = result.get("trigger_mm")
+    soil_values = []
+    if isinstance(depletion, (int, float)):
+        soil_values.append(f"{tr('soil_depletion')}: {depletion:g} {tr('mm')}")
+    if isinstance(trigger, (int, float)):
+        soil_values.append(f"{tr('irrigation_trigger')}: {trigger:g} {tr('mm')}")
+    if soil_values:
+        details.append((tr("soil_status"), " · ".join(soil_values)))
+    if details:
+        cols = st.columns(min(3, len(details)))
+        for index, (label, value) in enumerate(details):
+            cols[index % len(cols)].metric(label, value)
+elif result is not None:
+    logger.warning("Ignoring recommendation response with unexpected type: %s", type(result).__name__)
+    st.info(tr("invalid_result"))
+
+if st.session_state.get("last_inputs"):
+    st.caption(tr("saved_request"))
+
+footer()
