@@ -16,10 +16,12 @@ Run:
 - Preserved the existing simulation and baseline-vs-JalMitra comparison functionality.
 - Added a shared English/Hindi language setting across Farmer, Operator and Impact pages.
 - Farmer recommendations and impact results show relevant backend fields in readable cards; raw payloads are not rendered.
-- The backend returns consistent SKIP, IRRIGATE and DELAY decisions for recommendation and impact requests.
-- Pumping schedules use minute precision, stay within configured supply windows and the selected planning horizon, and display per-run water and energy.
+- The backend returns distinct SKIP, RAIN_SKIP, IRRIGATE_NOW, DELAY, PARTIAL and ENERGY_AWARE outcomes for recommendation and impact requests.
+- Pumping schedules stay within configured supply windows and the selected planning horizon, and show per-run water and energy plus any unserved water deficit.
+- Soil-water thresholds are crop-stage aware; forecast rain is confidence-adjusted; water, runtime, energy and savings calculations state their assumptions.
+- Planning uses Asia/Kolkata unless JALMITRA_TIMEZONE is set, and each response identifies the timezone assumption.
 - Carbon-aware timing and calculated carbon savings are limited to grid-powered pumps; non-grid plans do not claim grid-emissions savings.
-- Recommendation API regression tests cover decisions, weather errors, input validation, fractional schedules and supply-window constraints. Run them with `venv/bin/python -m pytest -q backend/tests/test_recommendation.py`.
+- Recommendation API tests cover all six outcomes, decision boundaries, weather errors, input validation, rainfall confidence and schedule/runtime/water/energy consistency. Run them with `venv/bin/python -m pytest -q backend/tests/test_recommendation.py`.
 
 ## Demo data
 The project uses synthetic farm/pump data and an estimated hourly carbon-intensity profile.

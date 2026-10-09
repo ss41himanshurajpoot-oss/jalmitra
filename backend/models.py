@@ -42,6 +42,9 @@ class FarmInput(BaseModel):
     rain_forecast_mm: Optional[float] = Field(
         default=None, ge=0, le=200, allow_inf_nan=False
     )
+    rain_forecast_confidence_percent: float = Field(
+        default=70, ge=0, le=100, allow_inf_nan=False
+    )
     growth_stage: Optional[Literal[
         "Sowing / establishment",
         "Vegetative",
@@ -63,6 +66,9 @@ class PumpInput(BaseModel):
         "Grid electricity", "Solar", "Diesel"
     ]] = None
     feeder_cap_kw: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    energy_rate_per_kwh: Optional[float] = Field(
+        default=None, ge=0, allow_inf_nan=False
+    )
 
 
 class Window(BaseModel):

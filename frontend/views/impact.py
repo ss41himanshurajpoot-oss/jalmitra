@@ -75,7 +75,7 @@ if isinstance(result, dict):
     if not isinstance(localized, dict):
         localized = {}
     impact = result.get("impact")
-    if result.get("decision") == "SKIP":
+    if result.get("decision") in ("SKIP", "RAIN_SKIP"):
         st.info(localized.get("impact", tr("impact_result_skip")))
     elif isinstance(impact, dict):
         items = []
@@ -87,6 +87,9 @@ if isinstance(result, dict):
             (tr("energy_use"), impact, "energy_kwh", "kWh"),
             (tr("water_delivered"), impact, "water_delivered_litres_jalmitra", tr("litres")),
             (tr("co2_saved"), impact, "co2_saved_kg", "kg CO₂"),
+            (tr("water_savings"), impact, "water_savings_litres", tr("litres")),
+            (tr("energy_savings"), impact, "energy_savings_kwh", "kWh"),
+            (tr("cost_savings"), impact, "cost_savings", "₹"),
             (tr("evening_hours_avoided"), impact, "evening_peak_hours_avoided", tr("hours")),
         )
         for label, source, key, unit in candidates:

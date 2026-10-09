@@ -51,6 +51,7 @@ CROP_ALIASES.update({
     "peanut": "groundnut", "eggplant": "brinjal", "baingan": "brinjal", "lady finger": "okra", "bhindi": "okra",
     "rapeseed": "mustard", "sarson": "mustard", "sugar cane": "sugarcane", "lauki": "bottlegourd",
     "bottle gourd": "bottlegourd", "chili": "chilli", "capsicum": "chilli", "मिर्ची": "chilli",
+    "vegetables": "tomato",
 })
 
 MSG = {
